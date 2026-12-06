@@ -10,6 +10,7 @@ import {
 import { Film } from './films/entities/film.entity';
 import { Hall } from './halls/entities/hall.entity';
 import { Showing } from './showings/entities/showing.entity';
+import { User } from './users/entities/user.entity';
 
 /**
  * Connection for the TypeORM CLI (migrations) and for the seed script.
@@ -30,7 +31,7 @@ export default new DataSource({
   password: env.DB_PASSWORD,
   database: env.DB_NAME,
   // The CLI has no autoLoadEntities, so the entities are listed by hand.
-  entities: [Film, Hall, Showing, Booking, BookingSeat],
+  entities: [Film, Hall, Showing, Booking, BookingSeat, User],
   // .ts files when run through ts-node, .js files when run from dist.
   migrations: [`${__dirname}/migrations/*${extname(__filename)}`],
 });

@@ -6,6 +6,7 @@ import { EnvironmentVariables, validate } from './config/environment-variables';
 import { FilmsModule } from './films/films.module';
 import { HallsModule } from './halls/halls.module';
 import { ShowingsModule } from './showings/showings.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { ShowingsModule } from './showings/showings.module';
     HallsModule,
     ShowingsModule,
     BookingsModule,
+    UsersModule,
   ],
 })
 export class AppModule {}
