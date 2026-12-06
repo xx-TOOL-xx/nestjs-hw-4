@@ -15,7 +15,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Public } from '../auth/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { ErrorResponse } from '../common/dto/error-response.dto';
+import { Role } from '../users/role.enum';
 import { CreateShowingDto } from './dto/create-showing.dto';
 import { PaginatedShowings } from './dto/paginated-showings.dto';
 import { ShowingView } from './dto/showing-view.dto';
@@ -29,6 +32,7 @@ export class ShowingsController {
   constructor(private readonly showingsService: ShowingsService) {}
 
   @Post()
+  @Roles(Role.Admin)
   @ApiOperation({ summary: 'Schedule a film in a hall' })
   @ApiCreatedResponse({ type: Showing })
   @ApiBadRequestResponse({
@@ -40,6 +44,7 @@ export class ShowingsController {
     return this.showingsService.create(dto);
   }
 
+  @Public()
   @Get()
   @ApiOperation({
     summary: 'List showings page by page',
@@ -56,6 +61,7 @@ export class ShowingsController {
     return this.showingsService.findAll(query);
   }
 
+  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Get one showing' })
   @ApiOkResponse({ type: ShowingView })

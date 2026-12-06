@@ -15,7 +15,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiAccessToken } from '../auth/decorators/api-access-token.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { ErrorResponse } from '../common/dto/error-response.dto';
+import { Role } from '../users/role.enum';
 import { BookingsService } from './bookings.service';
 import { BookingView } from './dto/booking-view.dto';
 
@@ -25,6 +28,7 @@ export class BookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
 
   @Get()
+  @Roles(Role.Admin)
   @ApiOperation({ summary: 'List all bookings of the service' })
   @ApiOkResponse({ type: [BookingView] })
   findAll(): Promise<BookingView[]> {
@@ -33,6 +37,7 @@ export class BookingsController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiAccessToken()
   @ApiOperation({ summary: 'Cancel a booking and free its seats' })
   @ApiNoContentResponse({ description: 'Booking cancelled' })
   @ApiBadRequestResponse({

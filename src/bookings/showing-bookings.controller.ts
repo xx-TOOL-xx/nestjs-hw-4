@@ -15,7 +15,11 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiAccessToken } from '../auth/decorators/api-access-token.decorator';
+import { Public } from '../auth/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { ErrorResponse } from '../common/dto/error-response.dto';
+import { Role } from '../users/role.enum';
 import { BookingsService } from './bookings.service';
 import { BookingView } from './dto/booking-view.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
@@ -27,6 +31,7 @@ import { SeatStatus } from './dto/seat-status.dto';
 export class ShowingBookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
 
+  @Public()
   @Get('seats')
   @ApiOperation({ summary: 'List the seats of a showing with their status' })
   @ApiOkResponse({ type: [SeatStatus] })
@@ -43,6 +48,7 @@ export class ShowingBookingsController {
   }
 
   @Post('bookings')
+  @ApiAccessToken()
   @ApiOperation({ summary: 'Book seats on a showing' })
   @ApiCreatedResponse({ type: BookingView })
   @ApiBadRequestResponse({
@@ -66,6 +72,7 @@ export class ShowingBookingsController {
   }
 
   @Get('bookings')
+  @Roles(Role.Admin)
   @ApiOperation({ summary: 'List the bookings of a showing' })
   @ApiOkResponse({ type: [BookingView] })
   @ApiBadRequestResponse({
