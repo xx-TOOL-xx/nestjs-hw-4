@@ -44,7 +44,9 @@ export class HallsService {
 
   async findOneWithSeats(id: string): Promise<HallWithSeats> {
     const hall = await this.findOne(id);
-    return { ...hall, seats: this.listSeats(hall) };
+    return Object.assign(new HallWithSeats(), hall, {
+      seats: this.listSeats(hall),
+    });
   }
 
   exists(id: string): Promise<boolean> {
@@ -56,7 +58,7 @@ export class HallsService {
     const seats: Seat[] = [];
     for (let row = 1; row <= hall.rows; row += 1) {
       for (let seat = 1; seat <= hall.seatsPerRow; seat += 1) {
-        seats.push({ row, seat });
+        seats.push(Object.assign(new Seat(), { row, seat }));
       }
     }
     return seats;

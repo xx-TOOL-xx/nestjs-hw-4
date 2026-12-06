@@ -154,9 +154,11 @@ export class BookingsService {
     const hall = await this.hallsService.findOne(showing.hallId);
     const taken = await this.bookedSeatKeys(showingId);
 
-    return this.hallsService
-      .listSeats(hall)
-      .map((seat) => ({ ...seat, isBooked: taken.has(seatKey(seat)) }));
+    return this.hallsService.listSeats(hall).map((seat) =>
+      Object.assign(new SeatStatus(), seat, {
+        isBooked: taken.has(seatKey(seat)),
+      }),
+    );
   }
 
   /**

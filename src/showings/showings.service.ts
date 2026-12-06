@@ -88,12 +88,12 @@ export class ShowingsService {
       .take(limit)
       .getManyAndCount();
 
-    return {
+    return Object.assign(new PaginatedShowings(), {
       items: showings.map((showing) => ShowingView.from(showing)),
       total,
       page,
       limit,
-    };
+    });
   }
 
   async findOne(id: string): Promise<Showing> {
