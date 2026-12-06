@@ -1,17 +1,26 @@
 import { EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
+import { RefreshToken } from './auth/entities/refresh-token.entity';
+import { hashPassword, verifyPassword } from './auth/password';
 import { BookingSeat } from './bookings/entities/booking-seat.entity';
 import { Booking } from './bookings/entities/booking.entity';
+import { SeedVariables, validateWith } from './config/environment-variables';
 import dataSource from './data-source';
 import { Film } from './films/entities/film.entity';
 import { Hall } from './halls/entities/hall.entity';
 import { Showing } from './showings/entities/showing.entity';
+import { User } from './users/entities/user.entity';
+import { Role } from './users/role.enum';
+import { normalizeEmail } from './users/users.service';
 
 /**
- * Fills the database with a small data set for checking the API by hand.
+ * Fills the database with a small data set for checking the API by hand and
+ * creates the administrator from ADMIN_EMAIL and ADMIN_PASSWORD.
  * Run it after the migrations: `npm run seed`.
  *
- * Every row has a fixed id and is inserted with ON CONFLICT DO NOTHING, so
- * running the script again finds the rows in place and adds nothing.
+ * Every sample row has a fixed id and is inserted with ON CONFLICT DO
+ * NOTHING, so running the script again finds the rows in place and adds
+ * nothing. The administrator is looked up by email, so it is not duplicated
+ * either.
  */
 
 /** A moment `days` days from now, at the given UTC hour. */
@@ -119,7 +128,61 @@ async function insertMissing<Entity extends ObjectLiteral>(
   );
 }
 
+/**
+ * Makes sure the user ADMIN_EMAIL exists, has the role admin and the
+ * password ADMIN_PASSWORD, and returns its id.
+ *
+ * If somebody registered that email through the API before the seed ran,
+ * the account is taken over: it gets the role admin and the password from
+ * .env, and its refresh tokens are revoked, so whoever chose the old
+ * password cannot keep a session with the new role.
+ */
+async function ensureAdministrator(
+  manager: EntityManager,
+  env: SeedVariables,
+): Promise<string> {
+  const email = normalizeEmail(env.ADMIN_EMAIL);
+  const existing = await manager.findOneBy(User, { email });
+
+  if (existing === null) {
+    const result = await manager
+      .createQueryBuilder()
+      .insert()
+      .into(User)
+      .values({
+        email,
+        passwordHash: await hashPassword(env.ADMIN_PASSWORD),
+        role: Role.Admin,
+      })
+      .returning('id')
+      .execute();
+    console.log(`administrator ${email}: created`);
+    return (result.raw as { id: string }[])[0].id;
+  }
+
+  const upToDate =
+    existing.role === Role.Admin &&
+    (await verifyPassword(env.ADMIN_PASSWORD, existing.passwordHash));
+  if (upToDate) {
+    console.log(`administrator ${email}: already in place`);
+    return existing.id;
+  }
+
+  await manager.update(User, existing.id, {
+    role: Role.Admin,
+    passwordHash: await hashPassword(env.ADMIN_PASSWORD),
+  });
+  await manager.delete(RefreshToken, { userId: existing.id });
+  console.log(
+    `administrator ${email}: role and password set from the environment, sessions revoked`,
+  );
+  return existing.id;
+}
+
 async function seed(): Promise<void> {
+  // Checked before connecting: a missing variable stops the script at once.
+  const env = validateWith(SeedVariables, process.env);
+
   await dataSource.initialize();
   try {
     if (await dataSource.showMigrations()) {
@@ -130,10 +193,14 @@ async function seed(): Promise<void> {
 
     // One transaction: the data set appears as a whole or not at all.
     await dataSource.transaction(async (manager) => {
+      const adminId = await ensureAdministrator(manager, env);
       await insertMissing(manager, Film, 'films', [dune, arrival]);
       await insertMissing(manager, Hall, 'halls', [grandHall, smallHall]);
       await insertMissing(manager, Showing, 'showings', showings);
-      await insertMissing(manager, Booking, 'bookings', [booking]);
+      // The sample booking belongs to the administrator.
+      await insertMissing(manager, Booking, 'bookings', [
+        { ...booking, userId: adminId },
+      ]);
       await insertMissing(manager, BookingSeat, 'booking seats', bookingSeats);
     });
     console.log('Seed finished');

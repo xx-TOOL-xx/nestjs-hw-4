@@ -11,6 +11,7 @@ import {
   MinLength,
   validateSync,
 } from 'class-validator';
+import { IsPassword } from '../auth/password';
 
 /** Lower bound of the access token secret: 256 bits for HS256. */
 export const MIN_SECRET_LENGTH = 32;
@@ -80,8 +81,7 @@ export class SeedVariables extends DatabaseVariables {
   @MaxLength(255)
   ADMIN_EMAIL: string;
 
-  @IsString()
-  @MinLength(8)
+  @IsPassword()
   ADMIN_PASSWORD: string;
 }
 
