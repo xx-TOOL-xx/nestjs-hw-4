@@ -1,12 +1,8 @@
 import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
-import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
-import { AppModule } from '../src/app.module';
-import { setupApp } from '../src/app.setup';
-import { migrateTestDatabase } from './test-database';
+import { Http, signUp, signUpAdmin, startApp, TestUser } from './helpers';
 
 const inDays = (days: number, hour = 18): string => {
   const date = new Date();
@@ -18,10 +14,17 @@ const inDays = (days: number, hour = 18): string => {
 type Item = { id: string; filmTitle: string; startsAt: string };
 const ids = (items: Item[]): string[] => items.map((item) => item.id);
 
+/**
+ * The behaviour of homework 2, route by route, now with tokens: the
+ * management routes are called by an administrator and seats are booked
+ * by a user. Access rules themselves are tested in access.e2e-spec.ts.
+ */
 describe('Cinema booking API (e2e)', () => {
   let app: INestApplication<App>;
-  let http: ReturnType<typeof request>;
+  let http: Http;
   let dataSource: DataSource;
+  let admin: TestUser;
+  let viewer: TestUser;
 
   const unknownId = randomUUID();
   let filmId: string;
@@ -29,6 +32,18 @@ describe('Cinema booking API (e2e)', () => {
   let hallId: string;
   let showingId: string;
   let bookingId: string;
+
+  /** Requests on behalf of the administrator or of the user. */
+  const asAdmin = {
+    get: (url: string) => http.get(url).set(admin.auth),
+    post: (url: string) => http.post(url).set(admin.auth),
+    patch: (url: string) => http.patch(url).set(admin.auth),
+    delete: (url: string) => http.delete(url).set(admin.auth),
+  };
+  const asViewer = {
+    post: (url: string) => http.post(url).set(viewer.auth),
+    delete: (url: string) => http.delete(url).set(viewer.auth),
+  };
 
   /** Counts rows straight in the database, past the API. */
   const countRows = async (
@@ -46,17 +61,9 @@ describe('Cinema booking API (e2e)', () => {
 
   beforeAll(async () => {
     // Real PostgreSQL, empty schema created by the migrations.
-    await migrateTestDatabase();
-
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleRef.createNestApplication();
-    setupApp(app);
-    await app.init();
-    http = request(app.getHttpServer());
-    dataSource = app.get(DataSource);
+    ({ app, http, dataSource } = await startApp());
+    admin = await signUpAdmin(http, dataSource);
+    viewer = await signUp(http);
   });
 
   afterAll(async () => {
@@ -69,7 +76,7 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('creates a film and drops fields that are not in the DTO', async () => {
-      const { body } = await http
+      const { body } = await asAdmin
         .post('/films')
         .send({
           title: 'Dune: Part Two',
@@ -87,7 +94,7 @@ describe('Cinema booking API (e2e)', () => {
       });
       filmId = body.id;
 
-      const other = await http
+      const other = await asAdmin
         .post('/films')
         .send({ title: 'Arrival', durationMinutes: 116, releaseYear: 2016 })
         .expect(201);
@@ -95,22 +102,22 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('rejects a missing field and a wrong type with 400', async () => {
-      await http
+      await asAdmin
         .post('/films')
         .send({ title: 'No duration', releaseYear: 2020 })
         .expect(400);
-      await http
+      await asAdmin
         .post('/films')
         .send({ title: 'Bad', durationMinutes: '166', releaseYear: 2024 })
         .expect(400);
     });
 
     it('answers 400 for values the columns cannot hold', async () => {
-      await http
+      await asAdmin
         .post('/films')
         .send({ title: 'Long', durationMinutes: 2 ** 31, releaseYear: 2024 })
         .expect(400);
-      await http
+      await asAdmin
         .post('/films')
         .send({
           title: 'x'.repeat(256),
@@ -124,7 +131,7 @@ describe('Cinema booking API (e2e)', () => {
       await http.get(`/films/${filmId}`).expect(200);
       await http.get(`/films/${unknownId}`).expect(404);
 
-      const { body } = await http
+      const { body } = await asAdmin
         .patch(`/films/${filmId}`)
         .send({ durationMinutes: 167 })
         .expect(200);
@@ -138,15 +145,33 @@ describe('Cinema booking API (e2e)', () => {
       const stored = await http.get(`/films/${filmId}`).expect(200);
       expect(stored.body.durationMinutes).toBe(167);
 
-      await http.patch(`/films/${filmId}`).send({ title: 42 }).expect(400);
-      await http.patch(`/films/${filmId}`).send({ title: null }).expect(400);
-      await http.patch(`/films/${unknownId}`).send({ title: 'X' }).expect(404);
+      await asAdmin.patch(`/films/${filmId}`).send({ title: 42 }).expect(400);
+      await asAdmin.patch(`/films/${filmId}`).send({ title: null }).expect(400);
+      await asAdmin
+        .patch(`/films/${unknownId}`)
+        .send({ title: 'X' })
+        .expect(404);
     });
+
+    it.each(['title', 'durationMinutes', 'releaseYear'])(
+      'answers 400 to PATCH with %s set to null and changes nothing',
+      async (field) => {
+        const before = await http.get(`/films/${filmId}`).expect(200);
+
+        const { body } = await asAdmin
+          .patch(`/films/${filmId}`)
+          .send({ [field]: null })
+          .expect(400);
+        expect(JSON.stringify(body.message)).toContain(field);
+
+        await http.get(`/films/${filmId}`).expect(200, before.body);
+      },
+    );
   });
 
   describe('halls', () => {
     it('creates a hall and refuses a duplicate name with 409', async () => {
-      const { body } = await http
+      const { body } = await asAdmin
         .post('/halls')
         .send({ name: 'Red hall', rows: 3, seatsPerRow: 5 })
         .expect(201);
@@ -158,7 +183,7 @@ describe('Cinema booking API (e2e)', () => {
       });
       hallId = body.id;
 
-      const duplicate = await http
+      const duplicate = await asAdmin
         .post('/halls')
         .send({ name: 'Red hall', rows: 2, seatsPerRow: 2 })
         .expect(409);
@@ -171,15 +196,18 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('rejects numbers that are not positive integers with 400', async () => {
-      await http
+      await asAdmin
         .post('/halls')
         .send({ name: 'Zero', rows: 0, seatsPerRow: 5 })
         .expect(400);
-      await http
+      await asAdmin
         .post('/halls')
         .send({ name: 'Float', rows: 2.5, seatsPerRow: 5 })
         .expect(400);
-      await http.post('/halls').send({ name: 'Missing', rows: 2 }).expect(400);
+      await asAdmin
+        .post('/halls')
+        .send({ name: 'Missing', rows: 2 })
+        .expect(400);
     });
 
     it('lists the seats computed from rows and seatsPerRow', async () => {
@@ -196,7 +224,7 @@ describe('Cinema booking API (e2e)', () => {
   describe('showings', () => {
     it('creates a showing', async () => {
       const startsAt = inDays(2);
-      const { body } = await http
+      const { body } = await asAdmin
         .post('/showings')
         .send({ filmId, hallId, startsAt, price: 12500 })
         .expect(201);
@@ -212,7 +240,7 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('stores the start time in UTC whatever offset it was sent with', async () => {
-      const { body } = await http
+      const { body } = await asAdmin
         .post('/showings')
         .send({
           filmId: otherFilmId,
@@ -229,31 +257,31 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('names the missing record or the invalid field in a 400', async () => {
-      const film = await http
+      const film = await asAdmin
         .post('/showings')
         .send({ filmId: unknownId, hallId, startsAt: inDays(2), price: 100 })
         .expect(400);
       expect(film.body.message).toContain('Film');
 
-      const hall = await http
+      const hall = await asAdmin
         .post('/showings')
         .send({ filmId, hallId: unknownId, startsAt: inDays(2), price: 100 })
         .expect(400);
       expect(hall.body.message).toContain('Hall');
 
-      const format = await http
+      const format = await asAdmin
         .post('/showings')
         .send({ filmId, hallId, startsAt: 'tomorrow evening', price: 100 })
         .expect(400);
       expect(JSON.stringify(format.body.message)).toContain('startsAt');
 
-      const past = await http
+      const past = await asAdmin
         .post('/showings')
         .send({ filmId, hallId, startsAt: '2020-01-01T10:00:00Z', price: 100 })
         .expect(400);
       expect(JSON.stringify(past.body.message)).toContain('past');
 
-      const price = await http
+      const price = await asAdmin
         .post('/showings')
         .send({ filmId, hallId, startsAt: inDays(2), price: 99.5 })
         .expect(400);
@@ -261,7 +289,7 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('lists showings by start time with names instead of ids', async () => {
-      await http
+      await asAdmin
         .post('/showings')
         .send({
           filmId: otherFilmId,
@@ -315,7 +343,7 @@ describe('Cinema booking API (e2e)', () => {
 
     it('treats the date filter as a UTC day, both ends included', async () => {
       const post = (startsAt: string) =>
-        http
+        asAdmin
           .post('/showings')
           .send({ filmId: otherFilmId, hallId, startsAt, price: 5000 })
           .expect(201);
@@ -334,7 +362,7 @@ describe('Cinema booking API (e2e)', () => {
       const startsAt = inDays(5);
       const created: string[] = [];
       for (let i = 0; i < 3; i += 1) {
-        const { body } = await http
+        const { body } = await asAdmin
           .post('/showings')
           .send({ filmId: otherFilmId, hallId, startsAt, price: 5000 })
           .expect(201);
@@ -372,7 +400,7 @@ describe('Cinema booking API (e2e)', () => {
     const chronological: string[] = [];
 
     beforeAll(async () => {
-      const film = await http
+      const film = await asAdmin
         .post('/films')
         .send({ title: 'Paged', durationMinutes: 100, releaseYear: 2020 })
         .expect(201);
@@ -381,7 +409,7 @@ describe('Cinema booking API (e2e)', () => {
       // Created out of order, so that insertion order cannot pass for sorting.
       const created = new Map<number, string>();
       for (const day of [13, 11, 15, 12, 14]) {
-        const { body } = await http
+        const { body } = await asAdmin
           .post('/showings')
           .send({
             filmId: pagedFilmId,
@@ -482,11 +510,11 @@ describe('Cinema booking API (e2e)', () => {
       expect(body.every((seat: { isBooked: boolean }) => !seat.isBooked)).toBe(
         true,
       );
-      await http.get('/bookings').expect(200, []);
+      await asAdmin.get('/bookings').expect(200, []);
     });
 
     it('books seats and computes the total price', async () => {
-      const { body } = await http
+      const { body } = await asViewer
         .post(`/showings/${showingId}/bookings`)
         .send({
           seats: [
@@ -499,6 +527,7 @@ describe('Cinema booking API (e2e)', () => {
       expect(body).toEqual({
         id: expect.any(String),
         showingId,
+        userId: viewer.id,
         seats: [
           { row: 1, seat: 1 },
           { row: 1, seat: 2 },
@@ -513,7 +542,7 @@ describe('Cinema booking API (e2e)', () => {
 
     it('rejects malformed seat lists with 400', async () => {
       const post = (seats: unknown) =>
-        http.post(`/showings/${showingId}/bookings`).send({ seats });
+        asViewer.post(`/showings/${showingId}/bookings`).send({ seats });
 
       await post([]).expect(400);
       await post([{ row: 2 }]).expect(400);
@@ -525,7 +554,10 @@ describe('Cinema booking API (e2e)', () => {
       await post([{ row: 1, seat: 6 }]).expect(400);
       await post([{ row: 0, seat: 1 }]).expect(400);
       await post([{ row: 1.5, seat: 1 }]).expect(400);
-      await http.post(`/showings/${showingId}/bookings`).send({}).expect(400);
+      await asViewer
+        .post(`/showings/${showingId}/bookings`)
+        .send({})
+        .expect(400);
     });
 
     it('answers 409 for a taken seat and rolls the whole booking back', async () => {
@@ -533,7 +565,7 @@ describe('Cinema booking API (e2e)', () => {
       const seatsBefore = await countRows('booking_seats');
 
       // The free seat comes first: it is written, then the taken one fails.
-      const { body } = await http
+      const { body } = await asViewer
         .post(`/showings/${showingId}/bookings`)
         .send({
           seats: [
@@ -567,14 +599,14 @@ describe('Cinema booking API (e2e)', () => {
         { row: 1, seat: 2, isBooked: true },
       ]);
 
-      const all = await http.get('/bookings').expect(200);
+      const all = await asAdmin.get('/bookings').expect(200);
       expect(all.body).toHaveLength(1);
     });
 
     it('lets exactly one of several simultaneous bookings win a seat', async () => {
       const bookingsBefore = await countRows('bookings');
       const attempt = (seats: { row: number; seat: number }[]) =>
-        http.post(`/showings/${showingId}/bookings`).send({ seats });
+        asViewer.post(`/showings/${showingId}/bookings`).send({ seats });
 
       // Overlapping seat sets, listed in different orders.
       const responses = await Promise.all([
@@ -607,11 +639,11 @@ describe('Cinema booking API (e2e)', () => {
         await countRows('booking_seats', 'booking_id', winner.body.id),
       ).toBe(winner.body.seats.length);
 
-      await http.delete(`/bookings/${winner.body.id}`).expect(204);
+      await asViewer.delete(`/bookings/${winner.body.id}`).expect(204);
     });
 
     it('returns the seats of a booking ordered by row and seat', async () => {
-      const { body } = await http
+      const { body } = await asViewer
         .post(`/showings/${showingId}/bookings`)
         .send({
           seats: [
@@ -629,7 +661,7 @@ describe('Cinema booking API (e2e)', () => {
       expect(body.seats).toEqual(ordered);
       expect(body.totalPrice).toBe(37500);
 
-      const { body: bookings } = await http
+      const { body: bookings } = await asAdmin
         .get(`/showings/${showingId}/bookings`)
         .expect(200);
       // Oldest booking first.
@@ -639,17 +671,18 @@ describe('Cinema booking API (e2e)', () => {
       ]);
       expect(bookings[1].seats).toEqual(ordered);
 
-      await http.delete(`/bookings/${body.id}`).expect(204);
+      await asViewer.delete(`/bookings/${body.id}`).expect(204);
     });
 
     it('lists the bookings of a showing and reports unknown showings', async () => {
-      const { body } = await http
+      const { body } = await asAdmin
         .get(`/showings/${showingId}/bookings`)
         .expect(200);
       expect(body).toEqual([
         {
           id: bookingId,
           showingId,
+          userId: viewer.id,
           seats: [
             { row: 1, seat: 1 },
             { row: 1, seat: 2 },
@@ -658,9 +691,9 @@ describe('Cinema booking API (e2e)', () => {
         },
       ]);
 
-      await http.get(`/showings/${unknownId}/bookings`).expect(404);
+      await asAdmin.get(`/showings/${unknownId}/bookings`).expect(404);
       await http.get(`/showings/${unknownId}/seats`).expect(404);
-      await http
+      await asViewer
         .post(`/showings/${unknownId}/bookings`)
         .send({ seats: [{ row: 1, seat: 1 }] })
         .expect(404);
@@ -669,12 +702,12 @@ describe('Cinema booking API (e2e)', () => {
     it('deletes the seats in the database when a booking is cancelled', async () => {
       expect(await countRows('booking_seats', 'booking_id', bookingId)).toBe(2);
 
-      await http.delete(`/bookings/${bookingId}`).expect(204);
+      await asViewer.delete(`/bookings/${bookingId}`).expect(204);
 
       // ON DELETE CASCADE: the seat rows went together with the booking row.
       expect(await countRows('bookings', 'id', bookingId)).toBe(0);
       expect(await countRows('booking_seats', 'booking_id', bookingId)).toBe(0);
-      await http.delete(`/bookings/${bookingId}`).expect(404);
+      await asViewer.delete(`/bookings/${bookingId}`).expect(404);
 
       const { body } = await http
         .get(`/showings/${showingId}/seats`)
@@ -684,7 +717,7 @@ describe('Cinema booking API (e2e)', () => {
       );
 
       // The freed seat can be booked again.
-      await http
+      await asViewer
         .post(`/showings/${showingId}/bookings`)
         .send({ seats: [{ row: 1, seat: 1 }] })
         .expect(201);
@@ -695,12 +728,12 @@ describe('Cinema booking API (e2e)', () => {
     it('refuses to delete a film or a hall that a showing uses', async () => {
       const showingsBefore = await countRows('showings');
 
-      const film = await http.delete(`/films/${filmId}`).expect(409);
+      const film = await asAdmin.delete(`/films/${filmId}`).expect(409);
       expect(film.body.message).toBe(
         `Film with id ${filmId} is referenced by at least one showing`,
       );
 
-      const hall = await http.delete(`/halls/${hallId}`).expect(409);
+      const hall = await asAdmin.delete(`/halls/${hallId}`).expect(409);
       expect(hall.body.message).toBe(
         `Hall with id ${hallId} is referenced by at least one showing`,
       );
@@ -712,20 +745,20 @@ describe('Cinema booking API (e2e)', () => {
     });
 
     it('deletes unused records and answers 404 afterwards', async () => {
-      const film = await http
+      const film = await asAdmin
         .post('/films')
         .send({ title: 'Unused', durationMinutes: 90, releaseYear: 2001 })
         .expect(201);
-      await http.delete(`/films/${film.body.id}`).expect(204);
+      await asAdmin.delete(`/films/${film.body.id}`).expect(204);
       await http.get(`/films/${film.body.id}`).expect(404);
-      await http.delete(`/films/${film.body.id}`).expect(404);
+      await asAdmin.delete(`/films/${film.body.id}`).expect(404);
 
-      const hall = await http
+      const hall = await asAdmin
         .post('/halls')
         .send({ name: 'Spare hall', rows: 1, seatsPerRow: 1 })
         .expect(201);
-      await http.delete(`/halls/${hall.body.id}`).expect(204);
-      await http.delete(`/halls/${hall.body.id}`).expect(404);
+      await asAdmin.delete(`/halls/${hall.body.id}`).expect(204);
+      await asAdmin.delete(`/halls/${hall.body.id}`).expect(404);
     });
 
     it('answers 400 for an id that is not a UUID', async () => {
@@ -749,11 +782,11 @@ describe('Cinema booking API (e2e)', () => {
       );
       expect(notFound.body.message).toBe(`Film with id ${unknownId} not found`);
 
-      const invalid = await http.post('/films').send({}).expect(400);
+      const invalid = await asAdmin.post('/films').send({}).expect(400);
       expect(invalid.body).toEqual(errorShape(400, 'Bad Request', '/films'));
       expect(invalid.body.message).toEqual(expect.any(Array));
 
-      const conflict = await http.delete(`/films/${filmId}`).expect(409);
+      const conflict = await asAdmin.delete(`/films/${filmId}`).expect(409);
       expect(conflict.body).toEqual(
         errorShape(409, 'Conflict', `/films/${filmId}`),
       );
@@ -770,7 +803,7 @@ describe('Cinema booking API (e2e)', () => {
         errorShape(404, 'Not Found', '/no-such-route'),
       );
 
-      const json = await http
+      const json = await asAdmin
         .post('/films')
         .set('Content-Type', 'application/json')
         .send('{"title": ')

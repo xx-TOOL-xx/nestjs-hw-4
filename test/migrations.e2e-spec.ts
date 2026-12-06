@@ -1,6 +1,15 @@
+import { QueryFailedError } from 'typeorm';
 import { emptyTestDatabase, testDataSource } from './test-database';
 
-const APP_TABLES = ['booking_seats', 'bookings', 'films', 'halls', 'showings'];
+/** The tables of homework 2. */
+const CATALOGUE_TABLES = [
+  'booking_seats',
+  'bookings',
+  'films',
+  'halls',
+  'showings',
+];
+const APP_TABLES = [...CATALOGUE_TABLES, 'refresh_tokens', 'users'].sort();
 
 type ColumnRow = {
   column_name: string;
@@ -51,6 +60,21 @@ describe('Migrations (e2e)', () => {
     return rows.map((row) => row.indexdef);
   };
 
+  /** The name of the migration that `undoLastMigration()` would revert. */
+  const lastMigration = async (): Promise<string> => {
+    const [{ name }]: { name: string }[] = await testDataSource.query(
+      'SELECT name FROM migrations ORDER BY timestamp DESC LIMIT 1',
+    );
+    return name.replace(/\d+$/, '');
+  };
+
+  const count = async (table: string): Promise<number> => {
+    const [{ rows }]: { rows: number }[] = await testDataSource.query(
+      `SELECT count(*)::int AS rows FROM "${table}"`,
+    );
+    return rows;
+  };
+
   beforeAll(async () => {
     await emptyTestDatabase();
     await testDataSource.initialize();
@@ -67,7 +91,13 @@ describe('Migrations (e2e)', () => {
   it('creates the whole schema from an empty database', async () => {
     const executed = await testDataSource.runMigrations();
 
-    expect(executed.length).toBeGreaterThanOrEqual(1);
+    expect(executed.map(({ name }) => name.replace(/\d+$/, ''))).toEqual([
+      'CreateFilmsHallsAndShowings',
+      'CreateBookingsAndBookingSeats',
+      'CreateUsers',
+      'CreateRefreshTokens',
+      'AddUserIdToBookings',
+    ]);
     expect(await tables()).toEqual(APP_TABLES);
     expect(await testDataSource.showMigrations()).toBe(false);
   });
@@ -104,6 +134,7 @@ describe('Migrations (e2e)', () => {
       'showing_id uuid not null',
       'total_price integer not null',
       'created_at timestamp with time zone not null default now()',
+      'user_id uuid not null',
     ]);
     expect(await columns('booking_seats')).toEqual([
       'id uuid not null default gen_random_uuid()',
@@ -112,9 +143,30 @@ describe('Migrations (e2e)', () => {
       'row integer not null',
       'seat integer not null',
     ]);
+    expect(await columns('users')).toEqual([
+      'id uuid not null default gen_random_uuid()',
+      'email character varying not null',
+      'password_hash character varying not null',
+      "role character varying not null default 'user'::character varying",
+      'created_at timestamp with time zone not null default now()',
+    ]);
+    expect(await columns('refresh_tokens')).toEqual([
+      'id uuid not null default gen_random_uuid()',
+      'user_id uuid not null',
+      'token_hash character varying not null',
+      'expires_at timestamp with time zone not null',
+      'created_at timestamp with time zone not null default now()',
+    ]);
   });
 
-  it('makes hall names unique and a seat unique within a showing', async () => {
+  it('makes emails, refresh token hashes, hall names and seats unique', async () => {
+    expect(await uniqueIndexes('users')).toContainEqual(
+      expect.stringMatching(/UNIQUE INDEX .+\(email\)$/),
+    );
+    expect(await uniqueIndexes('refresh_tokens')).toContainEqual(
+      expect.stringMatching(/UNIQUE INDEX .+\(token_hash\)$/),
+    );
+
     const halls = await uniqueIndexes('halls');
     expect(halls.some((index) => index.endsWith('(name)'))).toBe(true);
 
@@ -122,6 +174,24 @@ describe('Migrations (e2e)', () => {
     expect(seats).toContainEqual(
       expect.stringMatching(/UNIQUE INDEX .+\(showing_id, "?row"?, seat\)$/),
     );
+  });
+
+  it('allows only the roles user and admin', async () => {
+    const insert = (role: string) =>
+      testDataSource.query(
+        `INSERT INTO users (email, password_hash, role) VALUES ($1, 'hash', $2)`,
+        [`${role}@example.com`, role],
+      );
+
+    await insert('user');
+    await insert('admin');
+    const failure = insert('root');
+
+    await expect(failure).rejects.toBeInstanceOf(QueryFailedError);
+    await expect(failure).rejects.toMatchObject({
+      driverError: { code: '23514', constraint: 'CHK_users_role' },
+    });
+    await testDataSource.query('DELETE FROM users');
   });
 
   it('declares the foreign keys with the described delete rules', async () => {
@@ -140,10 +210,72 @@ describe('Migrations (e2e)', () => {
       'booking_seats booking_id bookings CASCADE',
       'booking_seats showing_id showings NO ACTION',
       'bookings showing_id showings NO ACTION',
+      // A user with bookings cannot be deleted.
+      'bookings user_id users NO ACTION',
+      // Deleting a user deletes their refresh tokens.
+      'refresh_tokens user_id users CASCADE',
       // A film or a hall with showings cannot be deleted, nothing cascades.
       'showings film_id films NO ACTION',
       'showings hall_id halls NO ACTION',
     ]);
+  });
+
+  it('drops bookings.user_id when AddUserIdToBookings is reverted', async () => {
+    expect(await lastMigration()).toBe('AddUserIdToBookings');
+
+    await testDataSource.undoLastMigration();
+
+    expect(await columns('bookings')).not.toContainEqual(
+      expect.stringMatching(/^user_id /),
+    );
+    expect(await tables()).toEqual(APP_TABLES);
+  });
+
+  it('deletes the bookings without an owner when it is applied again', async () => {
+    // Data of homework 2: a booking that has no owner yet.
+    await testDataSource.query(`
+      INSERT INTO films (id, title, duration_minutes, release_year)
+        VALUES ('a1000000-0000-4000-8000-000000000001', 'Dune', 166, 2024);
+      INSERT INTO halls (id, name, rows, seats_per_row)
+        VALUES ('a2000000-0000-4000-8000-000000000001', 'Grand hall', 8, 12);
+      INSERT INTO showings (id, film_id, hall_id, starts_at, price)
+        VALUES ('a3000000-0000-4000-8000-000000000001',
+                'a1000000-0000-4000-8000-000000000001',
+                'a2000000-0000-4000-8000-000000000001',
+                now() + interval '1 day', 15000);
+      INSERT INTO bookings (id, showing_id, total_price)
+        VALUES ('a4000000-0000-4000-8000-000000000001',
+                'a3000000-0000-4000-8000-000000000001', 15000);
+      INSERT INTO booking_seats (booking_id, showing_id, row, seat)
+        VALUES ('a4000000-0000-4000-8000-000000000001',
+                'a3000000-0000-4000-8000-000000000001', 1, 1);
+    `);
+
+    const executed = await testDataSource.runMigrations();
+
+    expect(executed.map(({ name }) => name)).toEqual([
+      expect.stringMatching(/^AddUserIdToBookings/),
+    ]);
+    expect(await count('bookings')).toBe(0);
+    expect(await count('booking_seats')).toBe(0);
+    // Only the bookings go: the rest of the catalogue stays.
+    expect(await count('showings')).toBe(1);
+    expect(await columns('bookings')).toContain('user_id uuid not null');
+  });
+
+  it('reverts the homework 4 migrations one at a time', async () => {
+    await testDataSource.undoLastMigration();
+    expect(await columns('bookings')).not.toContainEqual(
+      expect.stringMatching(/^user_id /),
+    );
+
+    expect(await lastMigration()).toBe('CreateRefreshTokens');
+    await testDataSource.undoLastMigration();
+    expect(await tables()).toEqual([...CATALOGUE_TABLES, 'users'].sort());
+
+    expect(await lastMigration()).toBe('CreateUsers');
+    await testDataSource.undoLastMigration();
+    expect(await tables()).toEqual(CATALOGUE_TABLES);
   });
 
   it('reverts every migration back to an empty database', async () => {
@@ -155,7 +287,7 @@ describe('Migrations (e2e)', () => {
       await testDataSource.undoLastMigration();
     }
 
-    expect(applied).toBeGreaterThanOrEqual(1);
+    expect(applied).toBe(2);
     expect(await tables()).toEqual([]);
   });
 
@@ -163,5 +295,7 @@ describe('Migrations (e2e)', () => {
     await testDataSource.runMigrations();
 
     expect(await tables()).toEqual(APP_TABLES);
+    const pending = await testDataSource.driver.createSchemaBuilder().log();
+    expect(pending.upQueries).toEqual([]);
   });
 });
