@@ -1,25 +1,194 @@
 # Cinema Booking API - run the requests from top to bottom.
 # Works with the REST Client extension for VS Code.
 #
-# Before the first request: start PostgreSQL, apply the migrations and start
-# the application (see README.md).
+# Before the first request (see README.md): start PostgreSQL, apply the
+# migrations, run `npm run seed` - it creates the administrator from
+# ADMIN_EMAIL and ADMIN_PASSWORD - and start the application.
 #
-# Ids are taken from earlier responses and dates are generated relative to
-# now. Hall names must be unique, so they get a timestamp: the file can be
-# run again on the same database.
+# The expected status of every request is in its title. Ids and tokens are
+# taken from earlier responses and dates are generated relative to now, so
+# nothing has to be typed in by hand. Every run registers new users with a
+# random email and new halls with a timestamp in the name: the file works on
+# a freshly seeded database and can be run again on the same one.
+#
+# Routes with a token send it as "Authorization: Bearer <accessToken>".
 #
 # Every error has the same body:
-#   { "statusCode": 404, "message": "...", "error": "Not Found",
-#     "path": "/films/...", "timestamp": "..." }
+#   { "statusCode": 401, "message": "...", "error": "Unauthorized",
+#     "path": "/auth/me", "timestamp": "..." }
 
 @baseUrl = http://localhost:3000
+
+# The administrator created by the seed: the values of .env.example.
+# Change them here if your .env has others.
+@adminEmail = admin@example.com
+@adminPassword = change-me-admin-password
+
+# The password of the users registered below.
+@password = correct-horse-battery
+
+# Well-formed, but no record has it.
 @unknownId = 00000000-0000-4000-8000-000000000000
+
+# A JWT that expired in 2020. It is signed with the placeholder secret of
+# .env.example, so with that secret it is rejected as expired, with any
+# other secret for its signature: 401 either way.
+@expiredToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDAiLCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE1Nzc4MzY4MDAsImV4cCI6MTU3NzgzNzcwMH0.4dXbLgx5PGQhT4RXhiwMWs3mz8k1rQUpGMq96Y_aOHQ
+# A JWT with the role admin that lives until 2100, signed with a secret
+# this service does not know.
+@forgedToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDAiLCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE1Nzc4MzY4MDAsImV4cCI6NDEwMjQ0NDgwMH0.VdNVaHg03eCMuPg4PyIDTuyFS2En1z9QvRejITkovqg
+
+# Taken from the responses of the requests below.
+@userEmail = {{registerUser.response.body.email}}
+@otherEmail = {{registerOther.response.body.email}}
+@otherId = {{registerOther.response.body.id}}
+@userToken = {{loginUser.response.body.accessToken}}
+@userRefreshToken = {{loginUser.response.body.refreshToken}}
+@otherToken = {{loginOther.response.body.accessToken}}
+@otherRefreshToken = {{loginOther.response.body.refreshToken}}
+@adminToken = {{loginAdmin.response.body.accessToken}}
+@newUserToken = {{refreshUser.response.body.accessToken}}
+@newUserRefreshToken = {{refreshUser.response.body.refreshToken}}
+@filmId = {{createFilm.response.body.id}}
+@spareFilmId = {{createSpareFilm.response.body.id}}
+@hallId = {{createHall.response.body.id}}
+@hallName = {{createHall.response.body.name}}
+@spareHallId = {{createSpareHall.response.body.id}}
+@showingId = {{createShowing.response.body.id}}
+@bookingId = {{createBooking.response.body.id}}
+@otherBookingId = {{createOtherBooking.response.body.id}}
+
+######################## AUTHENTICATION #######################
+
+### Register a user -> 201, without the password or its hash
+# @name registerUser
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "viewer-{{$guid}}@example.com",
+  "password": "{{password}}"
+}
+
+### Register a second user who asks for the role admin: ignored, the role is user -> 201
+# @name registerOther
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "other-{{$guid}}@example.com",
+  "password": "{{password}}",
+  "role": "admin"
+}
+
+### Register with an email that is already taken -> 409
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "another-password"
+}
+
+### Register with a malformed email -> 400
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "not-an-email",
+  "password": "{{password}}"
+}
+
+### Register with a password shorter than 8 characters -> 400
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "short-{{$guid}}@example.com",
+  "password": "1234567"
+}
+
+### Log in as the user: a pair of tokens -> 200
+# @name loginUser
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{password}}"
+}
+
+### Log in as the second user -> 200
+# @name loginOther
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{otherEmail}}",
+  "password": "{{password}}"
+}
+
+### Log in as the administrator created by the seed -> 200
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+### Log in with a wrong password -> 401, "Invalid email or password"
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "wrong-password"
+}
+
+### Log in with an email nobody registered -> 401, the very same message
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "nobody-{{$guid}}@example.com",
+  "password": "{{password}}"
+}
+
+### Get the current user: id, email and role -> 200
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{userToken}}
+
+### Get the current user without a token -> 401
+GET {{baseUrl}}/auth/me
+
+### Get the current user with a token that is not a JWT -> 401
+GET {{baseUrl}}/auth/me
+Authorization: Bearer not-a-token
+
+### Get the current user with the token in another scheme -> 401
+GET {{baseUrl}}/auth/me
+Authorization: Token {{userToken}}
+
+### Get the current user with an expired token -> 401
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{expiredToken}}
+
+### Get the current user with a token signed by another secret -> 401
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{forgedToken}}
+
+### Get the current user with a refresh token instead of the access token -> 401
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{userRefreshToken}}
 
 ############################ FILMS ############################
 
-### Create a film -> 201
+### Create a film as the administrator -> 201
 # @name createFilm
 POST {{baseUrl}}/films
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -30,8 +199,8 @@ Content-Type: application/json
 
 ### Create a second film that no showing will use -> 201
 # @name createSpareFilm
-@filmId = {{createFilm.response.body.id}}
 POST {{baseUrl}}/films
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -40,9 +209,30 @@ Content-Type: application/json
   "releaseYear": 2016
 }
 
-### Create a film without a required field -> 400
-@spareFilmId = {{createSpareFilm.response.body.id}}
+### Create a film without a token -> 401
 POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Nobody's film",
+  "durationMinutes": 90,
+  "releaseYear": 2020
+}
+
+### Create a film with the token of a user -> 403
+POST {{baseUrl}}/films
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "title": "A user's film",
+  "durationMinutes": 90,
+  "releaseYear": 2020
+}
+
+### Create a film without a required field -> 400
+POST {{baseUrl}}/films
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -52,6 +242,7 @@ Content-Type: application/json
 
 ### Create a film with a field of a wrong type -> 400
 POST {{baseUrl}}/films
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -60,10 +251,10 @@ Content-Type: application/json
   "releaseYear": 2024
 }
 
-### List all films -> 200
+### List all films, no token needed -> 200
 GET {{baseUrl}}/films
 
-### Get one film -> 200
+### Get one film, no token needed -> 200
 GET {{baseUrl}}/films/{{filmId}}
 
 ### Get a film that does not exist -> 404
@@ -71,6 +262,7 @@ GET {{baseUrl}}/films/{{unknownId}}
 
 ### Update a subset of film fields -> 200
 PATCH {{baseUrl}}/films/{{filmId}}
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -79,18 +271,46 @@ Content-Type: application/json
 
 ### Update a film with a field of a wrong type -> 400
 PATCH {{baseUrl}}/films/{{filmId}}
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
   "title": 42
 }
 
+### Update a film with null in a field: the columns are NOT NULL -> 400
+PATCH {{baseUrl}}/films/{{filmId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": null
+}
+
 ### Update a film that does not exist -> 404
 PATCH {{baseUrl}}/films/{{unknownId}}
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
   "title": "Nobody"
+}
+
+### Update a film without a token -> 401
+PATCH {{baseUrl}}/films/{{filmId}}
+Content-Type: application/json
+
+{
+  "title": "Renamed"
+}
+
+### Update a film with the token of a user -> 403
+PATCH {{baseUrl}}/films/{{filmId}}
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "title": "Renamed"
 }
 
 ############################ HALLS ############################
@@ -98,6 +318,7 @@ Content-Type: application/json
 ### Create a hall of 3 rows by 5 seats -> 201
 # @name createHall
 POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -108,9 +329,8 @@ Content-Type: application/json
 
 ### Create a second hall that no showing will use -> 201
 # @name createSpareHall
-@hallId = {{createHall.response.body.id}}
-@hallName = {{createHall.response.body.name}}
 POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -119,9 +339,30 @@ Content-Type: application/json
   "seatsPerRow": 2
 }
 
-### Create a hall without a required field -> 400
-@spareHallId = {{createSpareHall.response.body.id}}
+### Create a hall without a token -> 401
 POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Nobody's hall",
+  "rows": 2,
+  "seatsPerRow": 2
+}
+
+### Create a hall with the token of a user -> 403
+POST {{baseUrl}}/halls
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "name": "A user's hall",
+  "rows": 2,
+  "seatsPerRow": 2
+}
+
+### Create a hall without a required field -> 400
+POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -131,6 +372,7 @@ Content-Type: application/json
 
 ### Create a hall with a field of a wrong type -> 400
 POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -141,6 +383,7 @@ Content-Type: application/json
 
 ### Create a hall with a number that is not a positive integer -> 400
 POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -151,6 +394,7 @@ Content-Type: application/json
 
 ### Create a hall with a name that is already taken -> 409
 POST {{baseUrl}}/halls
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -159,10 +403,10 @@ Content-Type: application/json
   "seatsPerRow": 10
 }
 
-### List all halls -> 200
+### List all halls, no token needed -> 200
 GET {{baseUrl}}/halls
 
-### Get one hall with its 15 seats -> 200
+### Get one hall with its 15 seats, no token needed -> 200
 GET {{baseUrl}}/halls/{{hallId}}
 
 ### Get a hall that does not exist -> 404
@@ -173,6 +417,7 @@ GET {{baseUrl}}/halls/{{unknownId}}
 ### Create a showing that starts tomorrow -> 201
 # @name createShowing
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -183,8 +428,8 @@ Content-Type: application/json
 }
 
 ### Create a showing that starts in two days -> 201
-@showingId = {{createShowing.response.body.id}}
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -196,6 +441,30 @@ Content-Type: application/json
 
 ### Create a showing that starts in three days -> 201
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{$datetime iso8601 3 d}}",
+  "price": 15000
+}
+
+### Create a showing without a token -> 401
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{$datetime iso8601 3 d}}",
+  "price": 15000
+}
+
+### Create a showing with the token of a user -> 403
+POST {{baseUrl}}/showings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -207,6 +476,7 @@ Content-Type: application/json
 
 ### Create a showing for a film that does not exist -> 400
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -218,6 +488,7 @@ Content-Type: application/json
 
 ### Create a showing in a hall that does not exist -> 400
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -229,6 +500,7 @@ Content-Type: application/json
 
 ### Create a showing with startsAt that is not ISO 8601 -> 400
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -240,6 +512,7 @@ Content-Type: application/json
 
 ### Create a showing with startsAt in the past -> 400
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -251,6 +524,7 @@ Content-Type: application/json
 
 ### Create a showing with a price that is not a positive integer -> 400
 POST {{baseUrl}}/showings
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -260,7 +534,7 @@ Content-Type: application/json
   "price": 99.5
 }
 
-### List showings: page 1, 20 per page, earliest first by default -> 200
+### List showings, no token needed: page 1, 20 per page, earliest first -> 200
 GET {{baseUrl}}/showings
 
 ### List the first page of two showings -> 200
@@ -308,13 +582,13 @@ GET {{baseUrl}}/showings?date=01-05-2030
 ### List showings with a filmId that is not a UUID -> 400
 GET {{baseUrl}}/showings?filmId=dune
 
-### Get one showing with the film title and the hall name -> 200
+### Get one showing with the film title and the hall name, no token needed -> 200
 GET {{baseUrl}}/showings/{{showingId}}
 
 ### Get a showing that does not exist -> 404
 GET {{baseUrl}}/showings/{{unknownId}}
 
-### List the seats of the showing, all free -> 200
+### List the seats of the showing, no token needed: all free -> 200
 GET {{baseUrl}}/showings/{{showingId}}/seats
 
 ### List the seats of a showing that does not exist -> 404
@@ -322,24 +596,41 @@ GET {{baseUrl}}/showings/{{unknownId}}/seats
 
 ########################## BOOKINGS ###########################
 
-### List all bookings -> 200
-GET {{baseUrl}}/bookings
-
-### Book two seats in one transaction -> 201, totalPrice 25000
+### Book two seats as the user; the userId in the body is ignored -> 201, userId of the user
 # @name createBooking
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
+  "userId": "{{otherId}}",
   "seats": [
     { "row": 1, "seat": 1 },
     { "row": 1, "seat": 2 }
   ]
 }
 
+### Book a seat as the second user -> 201
+# @name createOtherBooking
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{otherToken}}
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 2, "seat": 1 }]
+}
+
+### Book a seat without a token -> 401
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 3, "seat": 1 }]
+}
+
 ### Book seats on a showing that does not exist -> 404
-@bookingId = {{createBooking.response.body.id}}
 POST {{baseUrl}}/showings/{{unknownId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -348,6 +639,7 @@ Content-Type: application/json
 
 ### Book with an empty list of seats -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -356,6 +648,7 @@ Content-Type: application/json
 
 ### Book a seat described by one number only -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -364,17 +657,19 @@ Content-Type: application/json
 
 ### Book the same seat twice in one request -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
   "seats": [
-    { "row": 2, "seat": 1 },
-    { "row": 2, "seat": 1 }
+    { "row": 3, "seat": 1 },
+    { "row": 3, "seat": 1 }
   ]
 }
 
 ### Book a seat in a row the hall does not have -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -383,6 +678,7 @@ Content-Type: application/json
 
 ### Book a seat number the row does not have -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -391,6 +687,7 @@ Content-Type: application/json
 
 ### Book a seat whose numbers are not positive integers -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -399,6 +696,7 @@ Content-Type: application/json
 
 ### Book two free seats together with a taken one -> 409, the transaction is rolled back
 POST {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 Content-Type: application/json
 
 {
@@ -409,43 +707,207 @@ Content-Type: application/json
   ]
 }
 
-### List the seats again: only row 1 seats 1 and 2 are booked -> 200
+### List the seats again: row 1 seats 1 and 2 and row 2 seat 1 are booked -> 200
 GET {{baseUrl}}/showings/{{showingId}}/seats
 
-### List the bookings of the showing: still the one booking -> 200
+### List the bookings of the user with their showings -> 200
+GET {{baseUrl}}/bookings/my
+Authorization: Bearer {{userToken}}
+
+### List the bookings of the second user: only their own -> 200
+GET {{baseUrl}}/bookings/my
+Authorization: Bearer {{otherToken}}
+
+### List own bookings without a token -> 401
+GET {{baseUrl}}/bookings/my
+
+### List all bookings as the administrator -> 200
+GET {{baseUrl}}/bookings
+Authorization: Bearer {{adminToken}}
+
+### List all bookings without a token -> 401
+GET {{baseUrl}}/bookings
+
+### List all bookings with the token of a user -> 403
+GET {{baseUrl}}/bookings
+Authorization: Bearer {{userToken}}
+
+### List the bookings of the showing as the administrator -> 200
 GET {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{adminToken}}
+
+### List the bookings of the showing without a token -> 401
+GET {{baseUrl}}/showings/{{showingId}}/bookings
+
+### List the bookings of the showing with the token of a user -> 403
+GET {{baseUrl}}/showings/{{showingId}}/bookings
+Authorization: Bearer {{userToken}}
 
 ### List the bookings of a showing that does not exist -> 404
 GET {{baseUrl}}/showings/{{unknownId}}/bookings
+Authorization: Bearer {{adminToken}}
 
-### List all bookings -> 200
-GET {{baseUrl}}/bookings
-
-########################### DELETING ##########################
-
-### Delete a film that a showing uses -> 409
-DELETE {{baseUrl}}/films/{{filmId}}
-
-### Delete a film that nothing uses -> 204
-DELETE {{baseUrl}}/films/{{spareFilmId}}
-
-### Delete a film that does not exist -> 404
-DELETE {{baseUrl}}/films/{{unknownId}}
-
-### Delete a hall that a showing uses -> 409
-DELETE {{baseUrl}}/halls/{{hallId}}
-
-### Delete a hall that nothing uses -> 204
-DELETE {{baseUrl}}/halls/{{spareHallId}}
-
-### Delete a hall that does not exist -> 404
-DELETE {{baseUrl}}/halls/{{unknownId}}
-
-### Cancel the booking: its seats are deleted with it -> 204
+### Cancel the booking of the user with the token of the second user -> 403
 DELETE {{baseUrl}}/bookings/{{bookingId}}
+Authorization: Bearer {{otherToken}}
+
+### Cancel a booking without a token -> 401
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+
+### Cancel the own booking: its seats are deleted with it -> 204
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+Authorization: Bearer {{userToken}}
+
+### Cancel the same booking again -> 404
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+Authorization: Bearer {{userToken}}
 
 ### Cancel a booking that does not exist -> 404
 DELETE {{baseUrl}}/bookings/{{unknownId}}
+Authorization: Bearer {{userToken}}
+
+### Cancel the booking of the second user as the administrator -> 204
+DELETE {{baseUrl}}/bookings/{{otherBookingId}}
+Authorization: Bearer {{adminToken}}
 
 ### List the seats one more time: all free again -> 200
 GET {{baseUrl}}/showings/{{showingId}}/seats
+
+########################### DELETING ##########################
+
+### Delete a film without a token -> 401
+DELETE {{baseUrl}}/films/{{spareFilmId}}
+
+### Delete a film with the token of a user -> 403
+DELETE {{baseUrl}}/films/{{spareFilmId}}
+Authorization: Bearer {{userToken}}
+
+### Delete a film that a showing uses -> 409
+DELETE {{baseUrl}}/films/{{filmId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a film that nothing uses -> 204
+DELETE {{baseUrl}}/films/{{spareFilmId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a film that does not exist -> 404
+DELETE {{baseUrl}}/films/{{unknownId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a hall without a token -> 401
+DELETE {{baseUrl}}/halls/{{spareHallId}}
+
+### Delete a hall with the token of a user -> 403
+DELETE {{baseUrl}}/halls/{{spareHallId}}
+Authorization: Bearer {{userToken}}
+
+### Delete a hall that a showing uses -> 409
+DELETE {{baseUrl}}/halls/{{hallId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a hall that nothing uses -> 204
+DELETE {{baseUrl}}/halls/{{spareHallId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a hall that does not exist -> 404
+DELETE {{baseUrl}}/halls/{{unknownId}}
+Authorization: Bearer {{adminToken}}
+
+########################### TOKENS ############################
+
+### Exchange the refresh token of the user for a new pair, no access token needed -> 200
+# @name refreshUser
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+### Use the old refresh token again: it was consumed -> 401
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+### Refresh with a token that does not exist -> 401
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "no-such-refresh-token"
+}
+
+### Refresh with an access token instead of a refresh token -> 401
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{newUserToken}}"
+}
+
+### The new access token works -> 200
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{newUserToken}}
+
+### Log out with the refresh token of another user: nothing is revoked -> 404
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{newUserToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "{{otherRefreshToken}}"
+}
+
+### Log out with a refresh token that does not exist -> 404
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{newUserToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "no-such-refresh-token"
+}
+
+### Log out without an access token -> 401
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{
+  "refreshToken": "{{newUserRefreshToken}}"
+}
+
+### Log out with an invalid access token -> 401
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{forgedToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "{{newUserRefreshToken}}"
+}
+
+### Log out: revoke the current refresh token of the user -> 204, empty body
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{newUserToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "{{newUserRefreshToken}}"
+}
+
+### Refresh with the revoked token -> 401
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{newUserRefreshToken}}"
+}
+
+### The refresh token of the second user still works: logout revoked only the own one -> 200
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{otherRefreshToken}}"
+}
