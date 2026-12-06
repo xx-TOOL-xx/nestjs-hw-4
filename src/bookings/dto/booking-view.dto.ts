@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Seat } from '../../halls/dto/seat.dto';
+import { Booking } from '../entities/booking.entity';
 
 /** A booking as clients read it: its seats are a plain list of positions. */
 export class BookingView {
@@ -8,6 +9,12 @@ export class BookingView {
 
   @ApiProperty({ format: 'uuid' })
   showingId: string;
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'The owner: the user whose access token made the booking',
+  })
+  userId: string;
 
   @ApiProperty({
     type: [Seat],
@@ -21,4 +28,20 @@ export class BookingView {
       'Showing price multiplied by the number of seats, in the smallest currency unit',
   })
   totalPrice: number;
+
+  static from(booking: Booking): BookingView {
+    return Object.assign(new BookingView(), BookingView.fields(booking));
+  }
+
+  protected static fields(booking: Booking) {
+    return {
+      id: booking.id,
+      showingId: booking.showingId,
+      userId: booking.userId,
+      seats: (booking.seats ?? []).map(({ row, seat }) =>
+        Object.assign(new Seat(), { row, seat }),
+      ),
+      totalPrice: booking.totalPrice,
+    };
+  }
 }

@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Showing } from '../entities/showing.entity';
 
 /** A showing as clients read it: names instead of identifiers. */
 export class ShowingView {
@@ -19,4 +20,15 @@ export class ShowingView {
     description: 'Price of one ticket in the smallest currency unit',
   })
   price: number;
+
+  /** Expects a showing loaded together with its film and its hall. */
+  static from(showing: Showing): ShowingView {
+    return Object.assign(new ShowingView(), {
+      id: showing.id,
+      filmTitle: showing.film!.title,
+      hallName: showing.hall!.name,
+      startsAt: showing.startsAt.toISOString(),
+      price: showing.price,
+    });
+  }
 }

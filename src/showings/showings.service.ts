@@ -89,7 +89,7 @@ export class ShowingsService {
       .getManyAndCount();
 
     return {
-      items: showings.map((showing) => this.toView(showing)),
+      items: showings.map((showing) => ShowingView.from(showing)),
       total,
       page,
       limit,
@@ -112,17 +112,6 @@ export class ShowingsService {
     if (showing === null) {
       throw new NotFoundException(`Showing with id ${id} not found`);
     }
-    return this.toView(showing);
-  }
-
-  /** Expects a showing loaded together with its film and its hall. */
-  private toView(showing: Showing): ShowingView {
-    return {
-      id: showing.id,
-      filmTitle: showing.film!.title,
-      hallName: showing.hall!.name,
-      startsAt: showing.startsAt.toISOString(),
-      price: showing.price,
-    };
+    return ShowingView.from(showing);
   }
 }

@@ -15,7 +15,9 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { AuthUser } from '../auth/auth-user';
 import { ApiAccessToken } from '../auth/decorators/api-access-token.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { ErrorResponse } from '../common/dto/error-response.dto';
@@ -49,7 +51,11 @@ export class ShowingBookingsController {
 
   @Post('bookings')
   @ApiAccessToken()
-  @ApiOperation({ summary: 'Book seats on a showing' })
+  @ApiOperation({
+    summary: 'Book seats on a showing',
+    description:
+      'The booking belongs to the user of the access token. A userId in the body is ignored.',
+  })
   @ApiCreatedResponse({ type: BookingView })
   @ApiBadRequestResponse({
     type: ErrorResponse,
@@ -66,9 +72,10 @@ export class ShowingBookingsController {
   })
   create(
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
     @Body() dto: CreateBookingDto,
   ): Promise<BookingView> {
-    return this.bookingsService.create(id, dto);
+    return this.bookingsService.create(id, user.id, dto);
   }
 
   @Get('bookings')

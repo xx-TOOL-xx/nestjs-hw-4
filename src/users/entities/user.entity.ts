@@ -9,6 +9,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { RefreshToken } from '../../auth/entities/refresh-token.entity';
+import { Booking } from '../../bookings/entities/booking.entity';
 import { MAX_NAME_LENGTH } from '../../common/column-limits';
 import { Role } from '../role.enum';
 
@@ -49,4 +50,10 @@ export class User {
   @Exclude()
   @OneToMany(() => RefreshToken, (token) => token.user)
   refreshTokens?: RefreshToken[];
+
+  /** A user has many bookings; the foreign key is `bookings.user_id`. */
+  @ApiHideProperty()
+  @Exclude()
+  @OneToMany(() => Booking, (booking) => booking.user)
+  bookings?: Booking[];
 }
