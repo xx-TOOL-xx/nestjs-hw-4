@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { extname } from 'node:path';
 import { DataSource } from 'typeorm';
+import { RefreshToken } from './auth/entities/refresh-token.entity';
 import { BookingSeat } from './bookings/entities/booking-seat.entity';
 import { Booking } from './bookings/entities/booking.entity';
 import {
@@ -31,7 +32,7 @@ export default new DataSource({
   password: env.DB_PASSWORD,
   database: env.DB_NAME,
   // The CLI has no autoLoadEntities, so the entities are listed by hand.
-  entities: [Film, Hall, Showing, Booking, BookingSeat, User],
+  entities: [Film, Hall, Showing, Booking, BookingSeat, User, RefreshToken],
   // .ts files when run through ts-node, .js files when run from dist.
   migrations: [`${__dirname}/migrations/*${extname(__filename)}`],
 });

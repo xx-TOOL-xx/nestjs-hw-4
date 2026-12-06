@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from './auth/auth.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { EnvironmentVariables, validate } from './config/environment-variables';
 import { FilmsModule } from './films/films.module';
@@ -33,6 +34,7 @@ import { UsersModule } from './users/users.module';
     ShowingsModule,
     BookingsModule,
     UsersModule,
+    AuthModule,
   ],
 })
 export class AppModule {}

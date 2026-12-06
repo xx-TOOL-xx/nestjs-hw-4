@@ -5,8 +5,10 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { RefreshToken } from '../../auth/entities/refresh-token.entity';
 import { MAX_NAME_LENGTH } from '../../common/column-limits';
 import { Role } from '../role.enum';
 
@@ -41,4 +43,10 @@ export class User {
   @ApiProperty({ type: String, format: 'date-time' })
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
+
+  /** A user has many refresh tokens, one per signed-in device. */
+  @ApiHideProperty()
+  @Exclude()
+  @OneToMany(() => RefreshToken, (token) => token.user)
+  refreshTokens?: RefreshToken[];
 }
