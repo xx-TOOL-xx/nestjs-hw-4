@@ -1,5 +1,8 @@
 import { DataSource } from 'typeorm';
-import { validate } from '../src/config/environment-variables';
+import {
+  DatabaseVariables,
+  validateWith,
+} from '../src/config/environment-variables';
 import dataSource from '../src/data-source';
 
 /** The data source of the CLI, pointed at the test database by setup-env.ts. */
@@ -10,7 +13,7 @@ export const testDataSource = dataSource;
  * exactly what a freshly created database looks like before the migrations.
  */
 export async function emptyTestDatabase(): Promise<void> {
-  const env = validate(process.env);
+  const env = validateWith(DatabaseVariables, process.env);
   if (!env.DB_NAME.endsWith('_test')) {
     throw new Error(`Refusing to wipe "${env.DB_NAME}": not a test database`);
   }
