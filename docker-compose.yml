@@ -1,15 +1,19 @@
 # PostgreSQL for local development.
 # Docker Compose reads the same .env file as the application, so one set of
 # values configures both. The defaults below match .env.example.
-name: nestjs-hw-2
+name: nestjs-hw-4
 
 services:
   db:
     image: postgres:18
-    container_name: nestjs-hw-2-db
+    container_name: nestjs-hw-4-db
     ports:
-      - '${DB_PORT:-5432}:5432'
+      # Published on the loopback interface only: the database is for this
+      # machine, not for the network.
+      - '127.0.0.1:${DB_PORT:-55433}:5432'
     environment:
+      # The user and the database are created on the first start, when the
+      # volume is empty. Changing these later does not change an existing volume.
       POSTGRES_USER: ${DB_USER:-cinema}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-cinema}
       POSTGRES_DB: ${DB_NAME:-cinema}
